@@ -1,0 +1,7 @@
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-multipart>=0.0.9
+# Dépendances de facture-extractor
+openai>=1.40
+pdfplumber>=0.11
+pydantic>=2.6

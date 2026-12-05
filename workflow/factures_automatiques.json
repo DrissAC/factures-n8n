@@ -1,0 +1,220 @@
+{
+  "name": "Factures reçues par mail → Google Sheets",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Factures automatiques\n\n1. Chaque nouveau mail est lu (IMAP)\n2. Ses pièces jointes PDF sont envoyées à l'API d'extraction (LLM + contrôles)\n3. Une ligne est ajoutée au Google Sheet\n4. Si la facture est douteuse (total faux, doublon, erreur), un mail d'alerte part\n\nÀ configurer : identifiants IMAP, Google Sheets et SMTP, ID du Google Sheet, adresses mail.",
+        "height": 300,
+        "width": 420,
+        "color": 5
+      },
+      "id": "0b5b7a39-6f4e-4c1d-9a5e-2f1c7d9e0a01",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-120, -380]
+    },
+    {
+      "parameters": {
+        "mailbox": "INBOX",
+        "postProcessAction": "read",
+        "downloadAttachments": true,
+        "options": {
+          "customEmailConfig": "[\"UNSEEN\"]"
+        }
+      },
+      "id": "1a2b3c4d-0001-4a00-8000-000000000001",
+      "name": "Nouveau mail",
+      "type": "n8n-nodes-base.emailReadImap",
+      "typeVersion": 2.2,
+      "position": [0, 0],
+      "credentials": {
+        "imap": {
+          "id": "",
+          "name": "Boîte factures (IMAP)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Un élément par pièce jointe PDF, avec le contexte du mail.\nconst sortie = [];\nfor (const item of $input.all()) {\n  for (const [cle, piece] of Object.entries(item.binary ?? {})) {\n    const nom = piece.fileName ?? cle;\n    const estPdf = piece.mimeType === 'application/pdf' || nom.toLowerCase().endsWith('.pdf');\n    if (!estPdf) continue;\n    sortie.push({\n      json: {\n        expediteur: item.json.from ?? '',\n        sujet: item.json.subject ?? '',\n        recu_le: item.json.date ?? new Date().toISOString(),\n        fichier: nom,\n      },\n      binary: { fichier: piece },\n    });\n  }\n}\nreturn sortie;"
+      },
+      "id": "1a2b3c4d-0002-4a00-8000-000000000002",
+      "name": "Pièces jointes PDF",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [240, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://extracteur:8000/extraire",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "fichier",
+              "inputDataFieldName": "fichier"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "1a2b3c4d-0003-4a00-8000-000000000003",
+      "name": "Extraire la facture",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [480, 0],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            { "id": "a01", "name": "Reçue le", "value": "={{ $('Pièces jointes PDF').item.json.recu_le }}", "type": "string" },
+            { "id": "a02", "name": "Expéditeur", "value": "={{ $('Pièces jointes PDF').item.json.expediteur }}", "type": "string" },
+            { "id": "a03", "name": "Fichier", "value": "={{ $json.fichier }}", "type": "string" },
+            { "id": "a04", "name": "Statut", "value": "={{ $json.statut }}", "type": "string" },
+            { "id": "a05", "name": "Fournisseur", "value": "={{ $json.facture?.fournisseur ?? '' }}", "type": "string" },
+            { "id": "a06", "name": "SIRET", "value": "={{ $json.facture?.siret ?? '' }}", "type": "string" },
+            { "id": "a07", "name": "N° facture", "value": "={{ $json.facture?.numero_facture ?? '' }}", "type": "string" },
+            { "id": "a08", "name": "Date facture", "value": "={{ $json.facture?.date_facture ?? '' }}", "type": "string" },
+            { "id": "a09", "name": "Échéance", "value": "={{ $json.facture?.date_echeance ?? '' }}", "type": "string" },
+            { "id": "a10", "name": "HT", "value": "={{ $json.facture?.montant_ht ?? '' }}", "type": "string" },
+            { "id": "a11", "name": "TVA", "value": "={{ $json.facture?.montant_tva ?? '' }}", "type": "string" },
+            { "id": "a12", "name": "TTC", "value": "={{ $json.facture?.montant_ttc ?? '' }}", "type": "string" },
+            { "id": "a13", "name": "Remarques", "value": "={{ $json.remarques_texte }}", "type": "string" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "1a2b3c4d-0004-4a00-8000-000000000004",
+      "name": "Préparer la ligne",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [720, 0]
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "resource": "sheet",
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "REMPLACER_PAR_L_ID_DU_GOOGLE_SHEET",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Factures",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "1a2b3c4d-0005-4a00-8000-000000000005",
+      "name": "Ajouter au Google Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [980, -120],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "c01",
+              "leftValue": "={{ $json.Statut }}",
+              "rightValue": "OK",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1a2b3c4d-0006-4a00-8000-000000000006",
+      "name": "Facture douteuse ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [980, 120]
+    },
+    {
+      "parameters": {
+        "fromEmail": "factures@votre-domaine.fr",
+        "toEmail": "compta@votre-domaine.fr",
+        "subject": "=Facture à vérifier : {{ $json.Fournisseur || $json.Fichier }}",
+        "emailFormat": "text",
+        "text": "=Une facture reçue par mail demande une vérification.\n\nFichier : {{ $json.Fichier }}\nExpéditeur : {{ $json['Expéditeur'] }}\nFournisseur : {{ $json.Fournisseur }}\nN° : {{ $json['N° facture'] }}\nTTC : {{ $json.TTC }}\n\nStatut : {{ $json.Statut }}\nRemarques : {{ $json.Remarques }}\n\nLa ligne a été ajoutée au Google Sheet avec ce statut.",
+        "options": {}
+      },
+      "id": "1a2b3c4d-0007-4a00-8000-000000000007",
+      "name": "Alerter la compta",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1220, 100],
+      "credentials": {
+        "smtp": {
+          "id": "",
+          "name": "SMTP"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Nouveau mail": {
+      "main": [[{ "node": "Pièces jointes PDF", "type": "main", "index": 0 }]]
+    },
+    "Pièces jointes PDF": {
+      "main": [[{ "node": "Extraire la facture", "type": "main", "index": 0 }]]
+    },
+    "Extraire la facture": {
+      "main": [[{ "node": "Préparer la ligne", "type": "main", "index": 0 }]]
+    },
+    "Préparer la ligne": {
+      "main": [[
+        { "node": "Ajouter au Google Sheet", "type": "main", "index": 0 },
+        { "node": "Facture douteuse ?", "type": "main", "index": 0 }
+      ]]
+    },
+    "Facture douteuse ?": {
+      "main": [
+        [{ "node": "Alerter la compta", "type": "main", "index": 0 }],
+        []
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

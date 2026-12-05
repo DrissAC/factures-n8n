@@ -1,0 +1,30 @@
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n
+    restart: unless-stopped
+    ports:
+      - "5678:5678"
+    environment:
+      - GENERIC_TIMEZONE=Europe/Paris
+      - TZ=Europe/Paris
+    volumes:
+      - n8n_data:/home/node/.n8n
+    depends_on:
+      - extracteur
+
+  extracteur:
+    build: ./api
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - REGISTRE_CHEMIN=/data/registre.sqlite
+    volumes:
+      - registre:/data
+    # Accessible depuis n8n sous le nom « extracteur ».
+    # Ouvert seulement sur la machine locale, pour tester l'API à la main.
+    ports:
+      - "127.0.0.1:8000:8000"
+
+volumes:
+  n8n_data:
+  registre:
